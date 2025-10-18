@@ -1,15 +1,21 @@
 package com.pe.orderms.inventory;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpHeaders;
+import org.springframework.security.oauth2.client.ReactiveOAuth2AuthorizedClientManager;
+import org.springframework.security.oauth2.client.web.reactive.function.client.ServerOAuth2AuthorizedClientExchangeFilterFunction;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 @Component
 public class InventoryClient {
@@ -21,12 +27,22 @@ public class InventoryClient {
 
     public InventoryClient(
             WebClient.Builder builder,
+            ReactiveOAuth2AuthorizedClientManager authorizedClientManager,
             @Value("${inventory.base-url}") String baseUrl,
             @Value("${inventory.timeout-seconds}") int timeoutSeconds,
             @Value("${inventory.retry.max-attempts}") int maxAttempts,
-            @Value("${inventory.retry.backoff-millis}") long backoffMillis) {
+            @Value("${inventory.retry.backoff-millis}") long backoffMillis,
+            @Value("${inventory.basic.user}") String user,
+            @Value("${inventory.basic.pass}") String pass) {
 
-        this.http = builder.baseUrl(baseUrl).build();
+        var oauth2 = new ServerOAuth2AuthorizedClientExchangeFilterFunction(authorizedClientManager);
+        oauth2.setDefaultClientRegistrationId("inventory-cc");
+
+        this.http = builder
+                .baseUrl(baseUrl)
+                .filter(oauth2) // <-- Bearer token automático (client_credentials)
+                .build();
+
         this.timeout = Duration.ofSeconds(timeoutSeconds);
         this.maxAttempts = maxAttempts;
         this.backoffMillis = backoffMillis;
@@ -42,7 +58,9 @@ public class InventoryClient {
                 .timeout(timeout)
                 .retryWhen(Retry
                         .fixedDelay(maxAttempts - 1, Duration.ofMillis(backoffMillis))
-                        .filter(ex -> true)) // ajusta por status/transient
+                        .filter(ex -> ex instanceof TimeoutException
+                                || ex instanceof WebClientResponseException.InternalServerError
+                                || ex instanceof WebClientRequestException)) // ajusta por status/transient
                 ;
     }
 

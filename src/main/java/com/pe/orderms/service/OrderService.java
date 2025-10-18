@@ -16,6 +16,7 @@ import reactor.core.publisher.Mono;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -39,7 +40,7 @@ public class OrderService {
                                             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
                                     Order o = Order.builder()
-                                            .id(UUID.randomUUID())
+//                                            .id(UUID.randomUUID())
                                             .status(OrderStatus.PENDING_STOCK)
                                             .totalAmount(total)
                                             .idempotencyKey(idempotencyKey)
@@ -49,22 +50,25 @@ public class OrderService {
                                             .flatMap(saved ->
                                                     Flux.fromIterable(items)
                                                             .map(i -> OrderItem.builder()
-                                                                    .id(UUID.randomUUID())
+//                                                                    .id(UUID.randomUUID())
                                                                     .orderId(saved.getId())
-                                                                    .sku(i.sku()).qty(i.qty()).price(i.price()).build())
+                                                                    .sku(i.sku())
+                                                                    .qty(i.qty())
+                                                                    .price(i.price())
+                                                                    .build())
                                                             .collectList()
-                                                            .flatMap(list -> itemsRepo::saveAll)
-                                                            .thenReturn(saved));
+                                                            .flatMap(list -> itemsRepo.saveAll(list).then(Mono.just(saved))));
                                 })
                         )
                 )
                 .flatMap(o -> {
                     // Llamar a Inventory para reservar (TTL de ejemplo: 300s)
-                    var itemMaps = items == null || items.isEmpty()
-                            ? List.of()
-                            : items.stream().map(i -> java.util.Map.of(
-                            "sku", i.sku(), "qty", i.qty()
-                    )).toList();
+                    List<Map<String, Object>> itemMaps = (items == null || items.isEmpty())
+                            ? List.<Map<String, Object>>of()
+                            : items.stream().map(i -> Map.<String, Object>of(
+                                    "sku", i.sku(),
+                                    "qty", i.qty()
+                            )).toList();
 
                     return inventory.reserve(o.getIdempotencyKey(), o.getId().toString(), itemMaps, 300)
                             .flatMap(res -> {
@@ -73,7 +77,10 @@ public class OrderService {
                                 if ("PENDING".equalsIgnoreCase(res.status()) || "CONFIRMED".equalsIgnoreCase(res.status())) {
                                     return orders.save(o)
                                             .then(inventory.confirm(res.reservationId()))
-                                            .then(Mono.defer(() -> { o.setStatus(OrderStatus.CONFIRMED); return orders.save(o); }));
+                                            .then(Mono.defer(() -> {
+                                                o.setStatus(OrderStatus.CONFIRMED);
+                                                return orders.save(o);
+                                            }));
                                 }
                                 // Rechazado
                                 o.setStatus(OrderStatus.REJECTED);

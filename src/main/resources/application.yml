@@ -11,10 +11,29 @@ spring:
   sql:
     init:
       mode: always  # para ejecutar schema en dev/test
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:18080/realms/dev/protocol/openid-connect/certs
+      client:
+        registration:
+          inventory-cc: # nombre del “cliente” que usaremos
+            provider: keycloak
+            authorization-grant-type: client_credentials
+            client-id: order-ms
+            client-secret: ${ORDER_MS_SECRET:9ac7l24r9ZZtMURUJtqvAMQt13kN34L3}
+            # scopes: []                # opcional; para client_credentials a veces se deja vacío
+        provider:
+          keycloak:
+            issuer-uri: http://localhost:18080/realms/dev
 
 inventory:
-  base-url: http://inventory:8081
+  base-url: http://localhost:8081
   timeout-seconds: 5
   retry:
     max-attempts: 3
     backoff-millis: 200
+  basic:
+    user: order-ms
+    pass: ${INVENTORY_BASIC_PASSWORD:changeit}
